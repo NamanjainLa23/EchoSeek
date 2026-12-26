@@ -1,0 +1,7 @@
+id: arn:aws:bedrock:us-west-2:477345795103:inference-profile/us.anthropic.claude-sonnet-4-20250514-v1:0
+accept: application/json
+content_type: application/json
+anthropic_version: bedrock-2023-05-31
+api: messages
+max_tokens: 2000
+temperature: 0

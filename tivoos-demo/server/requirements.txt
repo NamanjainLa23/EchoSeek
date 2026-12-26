@@ -1,0 +1,11 @@
+fastapi
+PyYAML
+uvicorn
+boto3
+pydantic
+python-dotenv
+numpy
+yt_dlp
+faiss-cpu
+httpx
+imageio_ffmpeg

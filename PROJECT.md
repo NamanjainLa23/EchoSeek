@@ -205,6 +205,3 @@ Scene results never appeared: they were appended after 5 subtitle hits and cut o
 
 **What would you improve first?**
 Build the evaluation set, then add a "not found" threshold and fix scene titles. Without measurement, other changes are guesses.
-
-**What was your contribution?**
-Prepare your own answer, separating your work from your teammate's.

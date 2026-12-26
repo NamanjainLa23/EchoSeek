@@ -1,12 +1,9 @@
-#!/usr/bin/env python3
-# scripts/build_scene_descriptors.py
 from __future__ import annotations
 import os, re, sys, json, base64, subprocess, argparse, shutil
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import List, Optional, Tuple
 from urllib.parse import urlparse, parse_qs
-# from server.bedrock_client import AnthropicModel 
-from server.local_client import OllamaLLM
+from server.providers import LLM
 import shutil, subprocess
 from pathlib import Path
 from typing import List
@@ -30,7 +27,7 @@ SPLIT_EVERY_S= 25.0     # when longer than T_MAX_RANGE_S, split chunks ~this lon
 MERGE_GAP_S  = 2.0      # merge adjacent gaps separated by < MERGE_GAP_S
 MAX_FRAMES   = 3        # frames per range
 FRAME_WIDTH  = 854      # scale video frames to this width (height auto)
-USE_IMAGES   = False    # start text-only; set True after your Bedrock wrapper supports images
+USE_IMAGES = os.getenv("SCENES_USE_IMAGES", "1") == "1"
 
 
 def _parse_ts_val(v) -> float:
@@ -82,26 +79,10 @@ def _coerce_text(resp) -> str:
     except Exception:
         return str(resp)
 
-def call_claude_text(prompt: str, model_id: str = None):
-    """
-    Calls your AnthropicModel in text-in/text-out mode.
-    Tries .invoke_text, then .invoke_model, then .invoke.
-    """
-    # import here so the script doesn't require server/ at import time
-    # absolute import; ensure PYTHONPATH=repo_root/tivoos-demo
-
-    # client = AnthropicModel()
-    # client.create_bedrock_client()
-    # model_id = client.model_id if model_id is None else model_id
-    # resp = None
-    # resp = client.call_model(prompt=prompt)
-    # else:
-    #     resp = client.invoke(model_id=model_id, prompt=prompt, temperature=0, max_tokens=300)
-
-    client = OllamaLLM()
-    resp = client.call_model(prompt=prompt)
-
-    return _coerce_text(resp)
+def call_claude_text(prompt: str, images: Optional[List[Path]] = None):
+    client = LLM()
+    client.create_bedrock_client()
+    return _coerce_text(client.call_model(prompt=prompt, images=images, json_mode=True))
 
 # --- Subtitle parsing --------------------------------------------------------
 _ts_pat = re.compile(r"(?:(\d{1,2}):)?(\d{2}):(\d{2})(?:[.,](\d{1,3}))?")  # HH:MM:SS.mmm
@@ -332,13 +313,7 @@ def build_descriptor_prompt(movie_title: str, rng: dict, frames: List[Path]) -> 
     if next_line:
         prompt.append(f"Next line: {next_line}")
     if USE_IMAGES and frames:
-        prompt.append("Frames (base64 JPEG, small excerpts; use only if helpful):")
-        for p in frames[:3]:
-            try:
-                b64 = _b64(p)
-                prompt.append(f"[image/jpeg;base64]: {b64[:1200]}...")  # truncate to keep prompt small
-            except Exception:
-                pass
+        prompt.append("Frames from this time range are attached. Describe what they show.")
     prompt.append("")
     prompt.append("Output STRICT JSON only, e.g.:")
     prompt.append("{")
@@ -397,7 +372,7 @@ def describe_range_with_claude(movie_title: str, rng: dict, frames: List[Path]) 
         print(prompt[:2000])
         print("\n")
 
-    raw = call_claude_text(prompt)
+    raw = call_claude_text(prompt, images=frames)
 
     # --- PART 1 DEBUG: after receiving Claude's response ---
     if SCENES_DEBUG:
@@ -408,7 +383,6 @@ def describe_range_with_claude(movie_title: str, rng: dict, frames: List[Path]) 
         except Exception:
             preview = "<unprintable>"
         print("[SCENES RAW PREVIEW]\n", preview, "\n")
-    raw = call_claude_text(prompt)
     obj = _force_json_object(raw)
     desc = _sanitize_desc(obj)
 
@@ -431,7 +405,7 @@ def describe_range_with_claude(movie_title: str, rng: dict, frames: List[Path]) 
             "\"visual_tags\":[],\"tone\":\"\",\"confidence\":\"low|medium|high\""
             "}"
         )
-        raw2 = call_claude_text(short_prompt)
+        raw2 = call_claude_text(short_prompt, images=frames)
         obj2 = _force_json_object(raw2)
         desc = _sanitize_desc(obj2)
 
@@ -574,7 +548,8 @@ def main():
     if not video_id:
         print("Provide --video-id (or pass --video so we can infer it).", file=sys.stderr); sys.exit(1)
 
-    meta_path = Path("/Users/namanjain/EchoSeek/tivoos-demo/data/index") / video_id / "meta.json"
+    # meta_path = Path("/Users/namanjain/EchoSeek/tivoos-demo/data/index") / video_id / "meta.json"
+    meta_path = Path("data/index") / video_id / "meta.json"
     if not meta_path.exists():
         print(f"meta.json not found at {meta_path}", file=sys.stderr); sys.exit(1)
 

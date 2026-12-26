@@ -1,8 +1,7 @@
 from __future__ import annotations
 from pathlib import Path
 import json, faiss, numpy as np
-# from .embedder import EmbeddingGenerator  # your existing embedder
-from .local_embedder import EmbeddingGenerator
+from server.providers import EmbeddingGenerator
 
 def build_scenes_index(video_id: str,
                        scenes_jsonl: Path = None,

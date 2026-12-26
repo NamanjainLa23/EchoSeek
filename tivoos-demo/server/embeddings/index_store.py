@@ -10,8 +10,7 @@ import numpy as np
 
 # IMPORTANT: run from repo root using module mode:
 #   python -m server.embeddings.index_store --video-id GhbWy6d23k4
-# from embedder import EmbeddingGenerator
-from .local_embedder import EmbeddingGenerator
+from server.providers import EmbeddingGenerator
 
 # ---------- Paths ----------
 ROOT = Path(__file__).resolve().parents[2]          # .../tivoos-demo

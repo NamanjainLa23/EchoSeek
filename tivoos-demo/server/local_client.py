@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-
+import base64
 import httpx
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
@@ -8,7 +8,7 @@ from sentence_transformers import SentenceTransformer
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
 EMBED_MODEL_NAME = os.getenv("EMBED_MODEL_NAME", "all-MiniLM-L6-v2")
 
 
@@ -28,31 +28,38 @@ def _configure_hf_auth() -> None:
 _configure_hf_auth()
 
 class OllamaLLM:
-    """
-    Local chat model via Ollama, drop in replacement for Anthropic models.
-    """
+    """Local chat/vision model via Ollama."""
     def __init__(self):
-        self.client = httpx.Client(timeout=60.0)
+        self.client = httpx.Client(timeout=300.0)
         self.model_id = OLLAMA_MODEL
 
     def create_bedrock_client(self):
         pass
 
-    def call_model(self, prompt=None, sys_prompt=None, role="user"):
+    def call_model(self, prompt=None, sys_prompt=None, role="user", images=None, json_mode=False):
         if not prompt:
             raise ValueError("Prompt cannot be empty")
         messages = []
         if sys_prompt:
             messages.append({"role": "system", "content": sys_prompt})
-        messages.append({"role": role, "content": prompt})
+        msg = {"role": role, "content": prompt}
+        if images:
+            msg["images"] = [base64.b64encode(Path(p).read_bytes()).decode("ascii") for p in images]
+        messages.append(msg)
 
-        resp = self.client.post(f"{OLLAMA_HOST}/api/chat", json={"model": self.model_id, "messages": messages, "stream": False})
+        payload = {
+            "model": self.model_id,
+            "messages": messages,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0, "num_predict": 2000, "num_ctx": 8192},
+        }
+        if json_mode:
+            payload["format"] = "json"
 
+        resp = self.client.post(f"{OLLAMA_HOST}/api/chat", json=payload)
         resp.raise_for_status()
-
-        data = resp.json()
-        text = data.get("message", {}).get("content")
-
+        text = resp.json().get("message", {}).get("content", "")
         return {"content": [{"type": "text", "text": text}]}
 
 
@@ -75,9 +82,9 @@ class LocalEmbedder:
     def create_bedrock_client(self):
         pass
 
-    def call_module(self, text, role="user"):
-        vec = self.mode.encode(text, normalize_embeddings=False)
-        return {"embeddings": vec.tolist()}
+    # def call_module(self, text, role="user"):
+    #     vec = self.mode.encode(text, normalize_embeddings=False)
+    #     return {"embeddings": vec.tolist()}
 
     def embed_batch(self, texts):
         return self.model.encode(texts, normalize_embeddings=False).tolist()

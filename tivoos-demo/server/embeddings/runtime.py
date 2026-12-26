@@ -8,11 +8,8 @@ import faiss
 import os, re  # add
 from typing import Any  # add
 from pprint import pprint
-# from server.bedrock_client import AnthropicModel 
-# from titanmodel import EmbeddingGenerator
 
-from server.local_client import OllamaLLM
-from .local_embedder import EmbeddingGenerator
+from server.providers import LLM, EmbeddingGenerator
 
 # ---- Paths & caches ---------------------------------------------------------
 
@@ -141,8 +138,7 @@ def _maybe_llm_rerank_hits(query: str, video_id: str, hits: List[dict]) -> List[
         return hits
     pprint("Inside rerank")
     try:
-        # client = AnthropicModel()
-        client = OllamaLLM()
+        client = LLM()
         pprint(f"Created client: {client}")
         client.create_bedrock_client()
 
@@ -174,25 +170,14 @@ def _maybe_llm_rerank_hits(query: str, video_id: str, hits: List[dict]) -> List[
             "}\n"
         )
     
-        pprint(f"type of prompt {type(user_prompt)}")
-        resp_text = client.call_model(sys_prompt=system_prompt, prompt=user_prompt)
-        pprint(f"type of resp_text {type(resp_text)}")
-        obj = resp_text
-        pprint(obj)
-        obj_text = obj.get("content", {})[0].get("text", "")
-        chosen = json.loads(obj_text).get("chosen_timestamp")
-        pprint(chosen)
-        conf = (obj.get("confidence") or "").lower()
-        pprint(resp_text)
-        # Only accept if it's an int and not explicitly low confidence
+        resp = client.call_model(sys_prompt=system_prompt, prompt=user_prompt, json_mode=True)
+        obj = _extract_json_block(resp["content"][0]["text"])
+        chosen = obj.get("chosen_timestamp")
+        conf = str(obj.get("confidence", "")).lower()
         if not isinstance(chosen, int) or conf == "low":
             return hits
-        # find the closest hit by absolute timestamp distance
-        idx = min(range(len(hits)), key=lambda i: abs(int(hits[i]["timestamp"]) - int(chosen)))
-        # stable reorder: put chosen first, keep relative order of the rest
-        if idx != 0:
-            return [hits[idx]] + hits[:idx] + hits[idx+1:]
-        return hits
+        idx = min(range(len(hits)), key=lambda i: abs(hits[i]["timestamp"] - chosen))
+        return [hits[idx]] + hits[:idx] + hits[idx+1:]
     except Exception as e:
         pprint(f"Exception: {e}")
         return hits
@@ -295,8 +280,9 @@ def search_timestamps(video_id: str, query: str, k: int = 5) -> List[dict]:
         raise RuntimeError(f"Index/meta mismatch: ntotal={index.ntotal}, meta_rows={len(rows)} for video_id={video_id}")
 
     # 3) clamp k and search
-    k = max(1, min(int(k), index.ntotal))
-    D, I = index.search(vec, k)  # shapes: (1, k)
+    top_k = max(1, int(k))
+    pool = min(max(top_k, 5), index.ntotal)
+    D, I = index.search(vec, pool)
 
     # 4) map ids → rows
     hits: List[dict] = []
@@ -312,19 +298,14 @@ def search_timestamps(video_id: str, query: str, k: int = 5) -> List[dict]:
         })
     
     if os.getenv("SCENES_ENABLE", "0") == "1":
-        scene_hits = _search_scenes(video_id, vec, k=3)
-        if scene_hits:
-            # Simple fusion: append then de-dup near-equal timestamps (±2s), keep first occurrence
-            merged = hits + scene_hits
-            fused: List[dict] = []
-            for h in merged:
-                if not any(abs(h["timestamp"] - u["timestamp"]) <= 2 for u in fused):
-                    fused.append(h)
-            # Keep at most 5 to preserve your API’s “top-k” feel
-            hits = fused[:k]
-    
-    hits = _maybe_llm_rerank_hits(query=query, video_id=video_id, hits=hits)
-    return hits
+        merged = sorted(hits + _search_scenes(video_id, vec, k=pool), key=lambda h: h["score"])
+        hits = []
+        for h in merged:
+            if not any(abs(h["timestamp"] - u["timestamp"]) <= 2 for u in hits):
+                hits.append(h)
+
+    hits = _maybe_llm_rerank_hits(query=query, video_id=video_id, hits=hits[:pool])
+    return hits[:top_k]
 
 
 def reload_video(video_id: str) -> None:

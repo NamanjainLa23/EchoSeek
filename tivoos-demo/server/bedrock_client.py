@@ -42,7 +42,7 @@ class AnthropicModel:
         payload["messages"] = messages
         return payload
 
-    def call_model(self, prompt=None, sys_prompt=None, role="user"):
+    def call_model(self, prompt=None, sys_prompt=None, role="user", **_):
         """
         Calls the Anthropic model with the provided prompt.
         If sys_prompt is given, it sets the system context.
